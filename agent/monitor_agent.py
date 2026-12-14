@@ -26,6 +26,8 @@ Protocol (one JSON object per line, all keys but "cpu"/"ram"/"net"/"disk" option
   ram   {pct, used, total}
   gpus  [{name, load, temp, vram_used, vram_total, discrete, power, clock, fan}]   (<= 2, discrete first)
   disk  {pct, act, r, w, temp, model}      pct = capacity used, act = busy %, r/w = MiB/s
+                                           (Linux: r/w summed, act / temp the max over the NVMe drives)
+  disks [{model, act, r, w, temp}]         one entry per NVMe drive (Linux, <= MAX_DISKS)
   net   {dl, ul}                           MiB/s
   host  {name, os, clock}                  clock = local seconds since midnight
 Keys added after the first firmware (name, power, volt, fan, per_core, act, temp, model,
@@ -57,6 +59,7 @@ IS_MAC = platform.system() == "Darwin"
 IS_LINUX = platform.system() == "Linux"
 
 MAX_CORES = 16   # the display draws at most this many per-core bars
+MAX_DISKS = 2    # the display has a row for at most this many drives
 
 # ── LibreHardwareMonitor web server (optional, Windows) ────────
 # LHM's data.json is a tree: computer > hardware (CPU, GPU, drive...) > sensor group > sensor.
@@ -221,14 +224,31 @@ def linux_sensors():
     if ent:
         pick = next((e for e in ent if "composite" in (e.label or "").lower()), ent[0])
         nvme = pick.current
-    try:
-        for entries in psutil.sensors_fans().values():
-            if entries:
-                fan = entries[0].current
-                break
-    except Exception:
-        pass
+    fan = linux_cpu_fan()
     return cpu_temp, fan, nvme
+
+
+_GPU_FAN_CHIPS = ("amdgpu", "radeon", "nouveau", "nvidia", "i915", "xe")
+
+
+def linux_cpu_fan():
+    """RPM of the CPU cooler (air fan or AIO pump/fan on a motherboard header), or None.
+
+    Graphics card fans are never used (they idle at 0 RPM, which read as a dead CPU fan).
+    Prefers a header labelled CPU / pump / AIO, then the first motherboard fan that spins."""
+    try:
+        chips = psutil.sensors_fans()
+    except Exception:
+        return None
+    fans = [(chip, e) for chip, entries in chips.items() if chip not in _GPU_FAN_CHIPS for e in entries]
+    if not fans:
+        return None
+    for keys in (("cpu",), ("pump", "aio")):
+        for _, e in fans:
+            if any(k in (e.label or "").lower() for k in keys) and e.current > 0:
+                return e.current
+    spinning = [e.current for _, e in fans if e.current > 0]
+    return spinning[0] if spinning else None
 
 
 def linux_disk_model():
@@ -248,6 +268,69 @@ def linux_disk_model():
         except OSError:
             continue
     return None
+
+
+def linux_default_iface():
+    """Interface of the default route with the lowest metric (e.g. 'enp42s0'), or None.
+
+    Counting only this NIC keeps Docker bridges / veths, VPNs and loopback - which see the
+    same bytes again - out of the network rates."""
+    best = None
+    try:
+        with open("/proc/net/route") as f:
+            next(f)
+            for line in f:
+                p = line.split()
+                if len(p) > 6 and p[1] == "00000000" and int(p[3], 16) & 1:   # default route, RTF_UP
+                    metric = int(p[6])
+                    if best is None or metric < best[1]:
+                        best = (p[0], metric)
+    except (OSError, ValueError, StopIteration):
+        return None
+    return best[0] if best else None
+
+
+def linux_nvme_drives():
+    """[(block device, model)] for every NVMe namespace, in name order: nvme0n1, nvme1n1, ..."""
+    try:
+        devs = sorted(d for d in os.listdir("/sys/block") if re.fullmatch(r"nvme\d+n\d+", d))
+    except OSError:
+        return []
+    out = []
+    for d in devs:
+        try:
+            with open(f"/sys/block/{d}/device/model") as f:
+                model = f.read().strip()
+        except OSError:
+            model = ""
+        out.append((d, model or d))
+    return out
+
+
+def linux_nvme_temp(dev):
+    """Composite temperature (C) of one NVMe drive from its own hwmon node, or None."""
+    base = f"/sys/block/{dev}/device"
+    try:
+        hwmons = sorted(h for h in os.listdir(base) if h.startswith("hwmon"))
+    except OSError:
+        return None
+    for h in hwmons:
+        try:
+            with open(f"{base}/{h}/temp1_input") as f:
+                return int(f.read().strip()) / 1000.0
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+_DRIVE_NOISE = {"samsung", "ssd", "nvme", "crucial", "kingston", "intel", "micron", "sabrent", "corsair",
+                "seagate", "adata", "lexar", "teamgroup", "sk", "hynix", "solidigm", "wdc"}
+
+
+def short_drive_name(model):
+    """'Samsung SSD 990 PRO 1TB' -> '990 PRO 1TB': drop vendor / generic words for the narrow row."""
+    words = [w for w in (model or "").split() if w.lower() not in _DRIVE_NOISE]
+    return " ".join(words) or (model or "")
 
 
 # ── identity helpers ───────────────────────────────────────────
@@ -377,18 +460,64 @@ class Sampler:
             hub.start()                         # slow probes run on their own thread
         self.hub = hub
         self.prev_disk = psutil.disk_io_counters()
-        self.prev_net = psutil.net_io_counters()
+        self.net_iface, self.net_iface_at = None, 0.0
+        self.prev_net = self._net_counters()
         self.prev_t = time.time()
         self.cpu_name = cpu_name()
         self.host = host_name()
         self.estimator = ActivityEstimator()
         self.disk_model = None
+        self.nvme = linux_nvme_drives()[:MAX_DISKS] if IS_LINUX else []
+        self.prev_perdisk = self._perdisk()
         if IS_MAC:
             self.disk_model = mac_disk_model()
         elif IS_LINUX:
             self.disk_model = linux_disk_model()
         psutil.cpu_percent()                    # prime both counters; the first reading is meaningless
         psutil.cpu_percent(percpu=True)
+
+    def _net_counters(self):
+        """Byte counters of the primary NIC on Linux (re-checked every 10 s), else all NICs."""
+        if IS_LINUX:
+            now = time.time()
+            if now - self.net_iface_at > 10:
+                self.net_iface_at = now
+                self.net_iface = linux_default_iface()
+            if self.net_iface:
+                try:
+                    c = psutil.net_io_counters(pernic=True).get(self.net_iface)
+                    if c:
+                        return (self.net_iface, c)
+                except Exception:
+                    pass
+        return (None, psutil.net_io_counters())
+
+    def _perdisk(self):
+        if not self.nvme:
+            return {}
+        try:
+            return psutil.disk_io_counters(perdisk=True) or {}
+        except Exception:
+            return {}
+
+    def _nvme_rows(self, dt):
+        """Per-drive {model, act, r, w, temp} for the NVMe drives found at start-up."""
+        cur = self._perdisk()
+        rows = []
+        for dev, model in self.nvme:
+            a, b = self.prev_perdisk.get(dev), cur.get(dev)
+            row = {"model": to_ascii(short_drive_name(model))[:19] or None, "temp": None}
+            if a and b:
+                row["r"] = round(max(0, b.read_bytes - a.read_bytes) / dt / 2**20, 1)
+                row["w"] = round(max(0, b.write_bytes - a.write_bytes) / dt / 2**20, 1)
+                if hasattr(b, "busy_time"):
+                    row["act"] = round(min(100.0, max(0, b.busy_time - a.busy_time) / (dt * 10.0)), 0)
+            t = linux_nvme_temp(dev)
+            if t is not None:
+                row["temp"] = round(t, 0)
+            rows.append(row)
+        self.prev_perdisk = cur
+        return rows
 
     def sample(self):
         now = time.time()
@@ -400,15 +529,19 @@ class Sampler:
         du = psutil.disk_usage("C:\\" if IS_WIN else "/")
 
         dio = psutil.disk_io_counters()
-        nio = psutil.net_io_counters()
+        nic, nio = self._net_counters()
+        prev_nic, prev_nio = self.prev_net
         disk_r = (dio.read_bytes - self.prev_disk.read_bytes) / dt / 2**20
         disk_w = (dio.write_bytes - self.prev_disk.write_bytes) / dt / 2**20
-        net_dl = (nio.bytes_recv - self.prev_net.bytes_recv) / dt / 2**20
-        net_ul = (nio.bytes_sent - self.prev_net.bytes_sent) / dt / 2**20
+        if nic == prev_nic:
+            net_dl = max(0, nio.bytes_recv - prev_nio.bytes_recv) / dt / 2**20
+            net_ul = max(0, nio.bytes_sent - prev_nio.bytes_sent) / dt / 2**20
+        else:                                   # interface switched: no valid delta this once
+            net_dl = net_ul = 0.0
         busy = None
         if hasattr(dio, "busy_time") and hasattr(self.prev_disk, "busy_time"):   # Linux / BSD only
             busy = min(100.0, (dio.busy_time - self.prev_disk.busy_time) / (dt * 10.0))
-        self.prev_disk, self.prev_net = dio, nio
+        self.prev_disk, self.prev_net = dio, (nic, nio)
 
         cpu_temp = cpu_power = cpu_volt = cpu_fan = None
         disk_temp = disk_act = None
@@ -438,6 +571,19 @@ class Sampler:
         if disk_act is None:
             disk_act = busy if busy is not None else self.estimator.update(disk_r + disk_w)
 
+        # NVMe drives one by one; the "disk" summary then covers only those drives
+        # (not SATA disks or card readers) so the history page matches the rows
+        disks = self._nvme_rows(dt)
+        if disks and all("r" in d for d in disks):
+            disk_r = sum(d["r"] for d in disks)
+            disk_w = sum(d["w"] for d in disks)
+            acts = [d["act"] for d in disks if d.get("act") is not None]
+            temps = [d["temp"] for d in disks if d.get("temp") is not None]
+            if acts:
+                disk_act = max(acts)
+            if temps:
+                disk_temp = max(temps)
+
         per = psutil.cpu_percent(percpu=True)
         lt = time.localtime()
         payload = {
@@ -466,6 +612,7 @@ class Sampler:
                 "temp": round(disk_temp, 0) if disk_temp is not None else None,
                 "model": to_ascii(disk_model)[:23] or None,
             },
+            "disks": disks or None,
             "net": {"dl": round(net_dl, 2), "ul": round(net_ul, 2)},
             "host": {"name": self.host,
                      "os": "win" if IS_WIN else ("mac" if IS_MAC else "linux"),
