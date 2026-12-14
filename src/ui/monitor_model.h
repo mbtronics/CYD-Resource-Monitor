@@ -38,6 +38,11 @@ struct Val {
     bool  ok = false;    // present in the latest message AND that message is fresh
 };
 
+struct DiskView {
+    Val  act, r, w, temp;              // r/w in MB/s
+    char name[20] = "";
+};
+
 struct MonitorView {
     Link link = Link::Offline;
     bool blink = false;                // 1 Hz square wave for status dots
@@ -48,7 +53,9 @@ struct MonitorView {
     bool    coresOk = false;
     Val ramPct, ramUsed, ramTotal;
     Val rxMbps, txMbps;
-    Val diskAct, diskR, diskW, diskTemp;   // r/w in MB/s
+    Val diskAct, diskR, diskW, diskTemp;   // r/w in MB/s (summary over all drives)
+    uint8_t  diskN = 0;                // rows to draw; keeps the last count while offline
+    DiskView disks[kMaxDisks];
     Val gpuLoad, gpuTemp, vramUsed, vramTotal;
 
     char host[20] = "", cpuName[28] = "", diskName[24] = "", gpuName[24] = "", os[8] = "";
@@ -70,4 +77,5 @@ public:
 private:
     Histories hist_;
     uint32_t  lastRx_ = 0, lastPush_ = 0;
+    uint8_t   lastDiskN_ = 1;
 };

@@ -87,6 +87,21 @@ void MonitorModel::update(const Telemetry &t, bool demo, uint32_t now, MonitorVi
     v.diskW    = val(F_DISK_W, t.diskWMBs);
     v.diskTemp = val(F_DISK_TEMP, t.diskTemp);
 
+    if (fresh && t.diskN) lastDiskN_ = t.diskN;
+    v.diskN = lastDiskN_;
+    for (int i = 0; i < kMaxDisks; i++) {
+        const DiskRow &r = t.disks[i];
+        bool on = fresh && i < t.diskN;
+        auto dv = [&](DiskField f, float x) { Val o; o.v = x; o.ok = on && r.has(f); return o; };
+        DiskView &d = v.disks[i];
+        d.act = dv(DF_ACT, r.act);
+        d.r = dv(DF_R, r.rMBs);
+        d.w = dv(DF_W, r.wMBs);
+        d.temp = dv(DF_TEMP, r.temp);
+        d.name[0] = 0;
+        if (on && r.has(DF_NAME)) upper(d.name, sizeof d.name, r.name);
+    }
+
     v.gpuLoad   = val(F_GPU_LOAD, t.gpuLoad);
     v.gpuTemp   = val(F_GPU_TEMP, t.gpuTemp);
     v.vramUsed  = val(F_GPU_VRAM, t.vramUsedGB);

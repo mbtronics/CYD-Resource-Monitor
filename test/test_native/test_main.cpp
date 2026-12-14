@@ -135,6 +135,32 @@ static void test_font_tables_sorted() {
 }
 
 // ---- telemetry parsing ---------------------------------------------------------------------------
+static void test_parse_disks_list() {
+    // per-drive rows; a third drive is ignored (the panel has two rows)
+    Telemetry t = parseOk("{\"cpu\":{\"load\":1},\"disk\":{\"act\":40,\"r\":120,\"w\":5,\"model\":\"X\"},"
+                          "\"disks\":[{\"model\":\"990 PRO 1TB\",\"act\":40,\"r\":120,\"w\":3,\"temp\":41},"
+                          "{\"model\":\"980 1TB\",\"r\":0,\"w\":2},{\"model\":\"THIRD\",\"act\":9}]}");
+    TEST_ASSERT_EQUAL_INT(2, t.diskN);
+    TEST_ASSERT_EQUAL_STRING("990 PRO 1TB", t.disks[0].name);
+    TEST_ASSERT_EQUAL_FLOAT(120, t.disks[0].rMBs);
+    TEST_ASSERT_TRUE(t.disks[0].has(DF_TEMP));
+    TEST_ASSERT_EQUAL_STRING("980 1TB", t.disks[1].name);
+    TEST_ASSERT_FALSE(t.disks[1].has(DF_ACT));                 // missing per drive -> "--" on that row only
+    TEST_ASSERT_FALSE(t.disks[1].has(DF_TEMP));
+    TEST_ASSERT_TRUE(t.disks[1].has(DF_W));
+
+    // an agent without "disks" (Windows / macOS / older) still gets one row from "disk"
+    Telemetry o = parseOk("{\"cpu\":{\"load\":1},\"disk\":{\"act\":7,\"r\":1.5,\"w\":2,\"temp\":38,\"model\":\"APPLE SSD\"}}");
+    TEST_ASSERT_EQUAL_INT(1, o.diskN);
+    TEST_ASSERT_EQUAL_STRING("APPLE SSD", o.disks[0].name);
+    TEST_ASSERT_EQUAL_FLOAT(7, o.disks[0].act);
+    TEST_ASSERT_TRUE(o.disks[0].has(DF_TEMP));
+
+    // and nothing at all about disks -> no rows
+    Telemetry n = parseOk("{\"cpu\":{\"load\":1}}");
+    TEST_ASSERT_EQUAL_INT(0, n.diskN);
+}
+
 static void test_parse_new_agent_full() {
     Telemetry t = parseOk(kNewAgent, 5000);
     TEST_ASSERT_EQUAL_UINT32(5000, t.rxAt);
@@ -427,27 +453,26 @@ static bool inside(const Rect &in, const Rect &out) {
 
 static void test_layout_regions_are_inside_their_panels_and_the_screen() {
     const Rect screen = { 0, 0, 320, 240 };
-    const Rect all[] = { L_HEADER, L_CPU, L_RAM, L_NET, L_DISK, L_NODE, L_STATUS, L_CLOCK, L_CPU_NAME, L_CPU_RING,
+    const Rect all[] = { L_CPU, L_RAM, L_GPU, L_NET, L_DISK, L_CPU_NAME, L_CPU_RING, L_GPU_LIVE,
                          L_CPU_TEMP, L_CPU_ROWS, L_CPU_CORES, L_RAM_LIVE, L_NET_RATES, L_NET_GRAPH, L_DISK_NAME,
-                         L_DISK_RING, L_DISK_IO, L_FOOT_L, L_FOOT_R, L_SETUP, L_BANNER };
+                         L_DISK_ROW0, L_DISK_ROW1, L_BANNER };
     for (const Rect &r : all) {
         TEST_ASSERT_TRUE(r.w > 0 && r.h > 0);
         TEST_ASSERT_TRUE(inside(r, screen));
     }
-    TEST_ASSERT_TRUE(inside(L_NODE, L_HEADER));
-    TEST_ASSERT_TRUE(inside(L_STATUS, L_HEADER));
-    TEST_ASSERT_TRUE(inside(L_CLOCK, L_HEADER));
     TEST_ASSERT_TRUE(inside(L_CPU_NAME, L_CPU));
     TEST_ASSERT_TRUE(inside(L_CPU_RING, L_CPU));
     TEST_ASSERT_TRUE(inside(L_CPU_TEMP, L_CPU));
     TEST_ASSERT_TRUE(inside(L_CPU_ROWS, L_CPU));
     TEST_ASSERT_TRUE(inside(L_CPU_CORES, L_CPU));
     TEST_ASSERT_TRUE(inside(L_RAM_LIVE, L_RAM));
+    TEST_ASSERT_TRUE(inside(L_GPU_LIVE, L_GPU));
     TEST_ASSERT_TRUE(inside(L_NET_RATES, L_NET));
     TEST_ASSERT_TRUE(inside(L_NET_GRAPH, L_NET));
     TEST_ASSERT_TRUE(inside(L_DISK_NAME, L_DISK));
-    TEST_ASSERT_TRUE(inside(L_DISK_RING, L_DISK));
-    TEST_ASSERT_TRUE(inside(L_DISK_IO, L_DISK));
+    TEST_ASSERT_TRUE(inside(L_DISK_ROW0, L_DISK));
+    TEST_ASSERT_TRUE(inside(L_DISK_ROW1, L_DISK));
+    TEST_ASSERT_TRUE(L_DISK_ROW0.y + L_DISK_ROW0.h <= L_DISK_ROW1.y);          // rows do not overlap
     // the largest region must fit the scratch buffer (14400 px) and the settings/detail strips
     TEST_ASSERT_TRUE(L_BANNER.w * L_BANNER.h <= 14400);
     TEST_ASSERT_TRUE(320 * 40 <= 14400);
@@ -456,17 +481,18 @@ static void test_layout_regions_are_inside_their_panels_and_the_screen() {
 static void test_theme_backgrounds_match_layout() {
     for (int t = 0; t < THEME_COUNT; t++) {
         const uint16_t *bg = kThemes[t].background;
-        // CPU ring centre is the dark disc colour, its track area is not yet drawn (live), the mark is the accent
+        // CPU ring centre is the dark disc colour, its track area is not yet drawn (live)
         uint16_t centre = bg[P_CPU_RING_CY * 320 + P_CPU_RING_CX];
         TEST_ASSERT_EQUAL_HEX16(rgb565(0x081015), centre);
-        uint16_t mark = bg[20 * 320 + 19];
-        TEST_ASSERT_EQUAL_HEX16_MESSAGE(rgb565(kThemes[t].accent), mark, kThemes[t].name);
+        // the RAM card's top-left corner bracket is accent-tinted
+        TEST_ASSERT_TRUE_MESSAGE(bg[L_RAM.y * 320 + L_RAM.x] != rgb565(COL_BG), kThemes[t].name);
         TEST_ASSERT_EQUAL_HEX16(rgb565(COL_BG), bg[3 * 320 + 3]);                // margin outside every panel
         // panel frame is drawn: top edge of the RAM card
         TEST_ASSERT_TRUE(bg[L_RAM.y * 320 + L_RAM.x + 40] != rgb565(COL_BG));
     }
-    TEST_ASSERT_TRUE(kThemes[0].background[20 * 320 + 19] != kThemes[1].background[20 * 320 + 19]);
-    TEST_ASSERT_TRUE(kThemes[1].background[20 * 320 + 19] != kThemes[2].background[20 * 320 + 19]);
+    const int tick = L_RAM.y * 320 + L_RAM.x;
+    TEST_ASSERT_TRUE(kThemes[0].background[tick] != kThemes[1].background[tick]);
+    TEST_ASSERT_TRUE(kThemes[1].background[tick] != kThemes[2].background[tick]);
 }
 
 // ---- renderer: only changed regions are pushed -----------------------------------------------------------
@@ -497,12 +523,11 @@ static void test_renderer_pushes_only_what_changed() {
     MonitorView v = liveView(m, kNewAgent, 1000);
     monitor_ui::render(v, nullptr);
 
-    // 1) only the clock moved -> exactly one region, and it lies inside the header
+    // 1) only the clock moved -> nothing to push (the dashboard has no header / clock)
     v.clockSec += 1;
     resetPushCount();
     monitor_ui::render(v, nullptr);
-    TEST_ASSERT_EQUAL_INT(1, pushes);
-    TEST_ASSERT_TRUE(inside({ rec[0].x, rec[0].y, rec[0].w, rec[0].h }, L_HEADER));
+    TEST_ASSERT_EQUAL_INT(0, pushes);
 
     // 2) CPU load changed -> the ring only
     v.cpuLoad.v = 91;
@@ -523,12 +548,13 @@ static void test_renderer_pushes_only_what_changed() {
     monitor_ui::render(v, nullptr);
     TEST_ASSERT_EQUAL_INT(1, pushes);
 
-    // 5) NVMe activity -> its ring only
-    v.diskAct.v = 12;
+    // 5) a drive's activity -> that drive's row only
+    TEST_ASSERT_TRUE(v.disks[0].act.ok);
+    v.disks[0].act.v = 12;
     resetPushCount();
     monitor_ui::render(v, nullptr);
     TEST_ASSERT_EQUAL_INT(1, pushes);
-    TEST_ASSERT_TRUE(inside({ rec[0].x, rec[0].y, rec[0].w, rec[0].h }, L_DISK));
+    TEST_ASSERT_TRUE(inside({ rec[0].x, rec[0].y, rec[0].w, rec[0].h }, L_DISK_ROW0));
     TEST_ASSERT_FALSE(outOfBounds);
 }
 
@@ -603,7 +629,9 @@ static void test_renderer_theme_switch_repaints_everything() {
     TEST_ASSERT_TRUE(pushedPx >= 320 * 240);                       // full-screen background
     monitor_ui::render(v, nullptr);
     TEST_ASSERT_TRUE(monitor_ui::lastPushedRegions() >= 12);       // every live region again, in the new colours
-    TEST_ASSERT_EQUAL_HEX16(rgb565(kThemes[THEME_VIOLET].accent), fb[20 * 320 + 19]);
+    const int tick = L_RAM.y * 320 + L_RAM.x;                     // accent corner bracket, outside every live region
+    TEST_ASSERT_EQUAL_HEX16(kThemes[THEME_VIOLET].background[tick], fb[tick]);
+    TEST_ASSERT_TRUE(fb[tick] != kThemes[THEME_ICE].background[tick]);
 }
 
 static void test_renderer_handles_extreme_values() {
@@ -626,10 +654,13 @@ static void test_renderer_handles_extreme_values() {
 
 static void test_touch_zones() {
     using namespace monitor_ui;
-    TEST_ASSERT_EQUAL_INT(Z_SETUP, hit(160, 10));                  // header
-    TEST_ASSERT_EQUAL_INT(Z_SETUP, hit(290, 232));                 // SETUP pill
+    TEST_ASSERT_EQUAL_INT(Z_NONE, hit(148, 10));                   // top strip: no header any more
+    TEST_ASSERT_EQUAL_INT(Z_CPU, hit(50, 12));                     // panels start at the top
+    TEST_ASSERT_EQUAL_INT(Z_DISK, hit(290, 228));                  // bottom strip is the NVMe panel now
     TEST_ASSERT_EQUAL_INT(Z_CPU, hit(50, 100));
-    TEST_ASSERT_EQUAL_INT(Z_RAM, hit(230, 60));
+    TEST_ASSERT_EQUAL_INT(Z_RAM, hit(230, 30));
+    TEST_ASSERT_EQUAL_INT(Z_GPU, hit(230, 70));
+    TEST_ASSERT_EQUAL_INT(Z_NONE, hit(230, 48));                   // gap between memory and GPU
     TEST_ASSERT_EQUAL_INT(Z_NET, hit(230, 120));
     TEST_ASSERT_EQUAL_INT(Z_DISK, hit(150, 190));
     TEST_ASSERT_EQUAL_INT(Z_NONE, hit(4, 120));                    // margin
@@ -639,7 +670,7 @@ static void test_touch_zones() {
 // ---- settings page ------------------------------------------------------------------------------------------
 static void test_settings_defaults() {
     Settings s;
-    TEST_ASSERT_EQUAL_UINT8(0, s.theme);
+    TEST_ASSERT_EQUAL_UINT8(THEME_AMBER, s.theme);
     TEST_ASSERT_EQUAL_UINT8(SRC_LIVE, s.source);
     TEST_ASSERT_EQUAL_UINT8(100, s.brightness);
 }
@@ -754,6 +785,7 @@ int main() {
     RUN_TEST(test_fonts_cover_every_ui_string);
     RUN_TEST(test_font_tables_sorted);
     RUN_TEST(test_parse_new_agent_full);
+    RUN_TEST(test_parse_disks_list);
     RUN_TEST(test_parse_old_agent_missing_fields);
     RUN_TEST(test_parse_partial_null_and_wrong_types);
     RUN_TEST(test_parse_clamps_and_limits);

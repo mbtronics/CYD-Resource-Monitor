@@ -13,11 +13,18 @@
 
 #define SERIAL_BAUD 115200
 
+// RGB status LED on the back (active LOW). Unused: driven HIGH at boot so it stays dark
+// instead of glowing red from a floating pin.
+#define LED_R 4
+#define LED_G 16
+#define LED_B 17
+
 // ── Timing ─────────────────────────────────────────
 #define UI_FPS          30     // frame pacing; regions only repaint when their content changed
 #define STALE_MS        2500   // no message for this long -> values show "--" and the link is OFFLINE
 #define SAMPLE_MS       500    // history / graph cadence, and the demo source's update rate
 #define TAP_MAX_MS      600    // a press longer than this is not a tap
+#define LONG_PRESS_MS   800    // hold the dashboard this long to open settings
 
 // ---- Backlight ---------------------------------------------------------------------------
 // This CYD's backlight goes completely dark with ANY PWM duty below 100 % (verified on the

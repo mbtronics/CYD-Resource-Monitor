@@ -47,7 +47,7 @@ static void loadSettings() {
     settings.scenario   = prefs.getUChar("scn", settings.scenario);
     settings.brightness = prefs.getUChar("bright", settings.brightness);
     prefs.end();
-    if (settings.theme >= THEME_COUNT) settings.theme = 0;     // also maps the old firmware's 4 themes
+    if (settings.theme >= THEME_COUNT) settings.theme = THEME_AMBER;     // also maps the old firmware's 4 themes
     if (settings.source >= SRC_COUNT) settings.source = SRC_LIVE;
     if (settings.scenario >= SC_COUNT) settings.scenario = SC_CYCLE;
     if (settings.brightness < Settings::kBrightMin) settings.brightness = Settings::kBrightMin;
@@ -139,6 +139,7 @@ static void handleTouch(uint32_t now) {
     }
     if (!down) return;
     down = false;
+    if (screen == SCR_DASH && now - downAt >= LONG_PRESS_MS) { openSettings(now); return; }
     if (now - downAt > TAP_MAX_MS) return;
 
     switch (screen) {
@@ -183,6 +184,11 @@ static void handleTouch(uint32_t now) {
 void setup() {
     Serial.setRxBufferSize(2048);          // must precede begin(); a JSON line is ~600 bytes
     Serial.begin(SERIAL_BAUD);
+
+    for (int pin : { LED_R, LED_G, LED_B }) {   // RGB LED off (active LOW)
+        pinMode(pin, OUTPUT);
+        digitalWrite(pin, HIGH);
+    }
 
     loadSettings();
 

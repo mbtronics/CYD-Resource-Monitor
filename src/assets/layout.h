@@ -3,42 +3,43 @@
 
 struct Rect { int x, y, w, h; };
 
-static const Rect L_HEADER = { 9, 8, 302, 25 };
-static const Rect L_CPU = { 9, 38, 137, 110 };
-static const Rect L_RAM = { 151, 38, 160, 51 };
-static const Rect L_NET = { 151, 95, 160, 53 };
-static const Rect L_DISK = { 9, 155, 302, 66 };
-static const Rect L_NODE = { 132, 12, 72, 18 };
-static const Rect L_STATUS = { 206, 12, 46, 18 };
-static const Rect L_CLOCK = { 256, 12, 50, 18 };
-static const Rect L_CPU_NAME = { 40, 42, 102, 13 };
-static const Rect L_CPU_RING = { 16, 60, 66, 66 };
-static const Rect L_CPU_TEMP = { 82, 60, 60, 22 };
-static const Rect L_CPU_ROWS = { 82, 84, 60, 42 };
-static const Rect L_CPU_CORES = { 15, 129, 126, 15 };
-static const Rect L_RAM_LIVE = { 155, 41, 152, 45 };
-static const Rect L_NET_RATES = { 155, 110, 152, 15 };
-static const Rect L_NET_GRAPH = { 158, 126, 146, 19 };
-static const Rect L_DISK_NAME = { 63, 158, 243, 12 };
-static const Rect L_DISK_RING = { 21, 175, 44, 44 };
-static const Rect L_DISK_IO = { 80, 174, 228, 44 };
-static const Rect L_FOOT_L = { 76, 225, 100, 12 };
-static const Rect L_FOOT_R = { 176, 225, 88, 12 };
-static const Rect L_SETUP = { 268, 223, 43, 14 };
-static const Rect L_BANNER = { 50, 82, 220, 64 };
+static const Rect L_CPU = { 9, 8, 137, 128 };
+static const Rect L_RAM = { 151, 8, 160, 38 };
+static const Rect L_GPU = { 151, 51, 160, 40 };
+static const Rect L_NET = { 151, 96, 160, 40 };
+static const Rect L_DISK = { 9, 143, 302, 89 };
+static const Rect L_CPU_NAME = { 39, 12, 103, 13 };
+static const Rect L_CPU_RING = { 16, 32, 66, 66 };
+static const Rect L_CPU_TEMP = { 82, 30, 60, 22 };
+static const Rect L_CPU_ROWS = { 82, 56, 60, 46 };
+static const Rect L_CPU_CORES = { 15, 103, 126, 29 };
+static const Rect L_RAM_LIVE = { 155, 11, 152, 31 };
+static const Rect L_GPU_LIVE = { 155, 54, 152, 34 };
+static const Rect L_NET_RATES = { 181, 99, 126, 12 };
+static const Rect L_NET_GRAPH = { 158, 113, 146, 19 };
+static const Rect L_DISK_NAME = { 65, 146, 241, 12 };
+static const Rect L_DISK_ROW0 = { 13, 175, 289, 25 };
+static const Rect L_DISK_ROW1 = { 13, 203, 289, 25 };
+static const Rect L_BANNER = { 50, 70, 220, 64 };
 
 #define P_CPU_RING_CX 49
-#define P_CPU_RING_CY 93
+#define P_CPU_RING_CY 65
 #define P_CPU_RING_R 31
 #define P_CPU_RING_W 6
-#define P_DISK_RING_CX 43
-#define P_DISK_RING_CY 197
-#define P_DISK_RING_R 20
-#define P_DISK_RING_W 5
-#define P_CPU_ROW_Y0 93
-#define P_CPU_ROW_DY 10
+#define P_CPU_ROW_Y0 72
+#define P_CPU_ROW_DY 16
 #define P_CPU_COL_X 83
 #define P_CPU_COL_R 142
 #define P_NET_GRAPH_N 48
 #define P_RAM_SEGS 36
-#define P_NET_SUB_X 206
+#define P_DISK_NAME_X 17
+#define P_DISK_NAME_W 76
+#define P_DISK_BAR_X 98
+#define P_DISK_BAR_SEGS 10
+#define P_DISK_PCT_R 176
+#define P_DISK_READ_R 222
+#define P_DISK_WRITE_R 268
+#define P_DISK_TEMP_R 302
+#define P_DISK_ROW_BASE 17
+#define P_NET_SUB_X 181
+#define P_GPU_SUB_X 181

@@ -78,6 +78,26 @@ bool telemetryParse(const char *line, Telemetry &out, uint32_t nowMs) {
     if (num(disk["temp"], f, -50, 150))  { t.diskTemp = f;  t.set(F_DISK_TEMP); }
     if (text(disk["model"], t.diskName, sizeof t.diskName)) t.set(F_DISK_NAME);
 
+    // ---- disks: one row per drive; older agents / other OSes only send "disk" -> one row ----
+    for (JsonObjectConst d : doc["disks"].as<JsonArrayConst>()) {
+        if (t.diskN >= kMaxDisks) break;
+        if (d.isNull()) continue;
+        DiskRow &r = t.disks[t.diskN++];
+        if (num(d["act"], f, 0, 100))     { r.act = f;  r.set(DF_ACT); }
+        if (num(d["r"], f, 0, 100000))    { r.rMBs = f; r.set(DF_R); }
+        if (num(d["w"], f, 0, 100000))    { r.wMBs = f; r.set(DF_W); }
+        if (num(d["temp"], f, -50, 150))  { r.temp = f; r.set(DF_TEMP); }
+        if (text(d["model"], r.name, sizeof r.name)) r.set(DF_NAME);
+    }
+    if (!t.diskN && !disk.isNull()) {
+        DiskRow &r = t.disks[t.diskN++];
+        if (t.has(F_DISK_ACT))  { r.act = t.diskAct;   r.set(DF_ACT); }
+        if (t.has(F_DISK_R))    { r.rMBs = t.diskRMBs; r.set(DF_R); }
+        if (t.has(F_DISK_W))    { r.wMBs = t.diskWMBs; r.set(DF_W); }
+        if (t.has(F_DISK_TEMP)) { r.temp = t.diskTemp; r.set(DF_TEMP); }
+        if (text(disk["model"], r.name, sizeof r.name)) r.set(DF_NAME);
+    }
+
     // ---- gpu (first entry) ----
     JsonObjectConst g = doc["gpus"][0];
     if (!g.isNull()) {

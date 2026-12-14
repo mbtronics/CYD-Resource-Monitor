@@ -81,6 +81,18 @@ void SimSource::sample(uint32_t nowMs, uint8_t scenario, Telemetry &out) {
     o.diskWMBs = 50 + disk * 5.14f;
     o.diskTemp = 37 + disk * 0.17f;
     copy(o.diskName, sizeof o.diskName, "SAMSUNG 990 PRO 2TB");
+    // two drives: the busy system drive and a quieter data drive
+    o.diskN = 2;
+    DiskRow &d0 = o.disks[0], &d1 = o.disks[1];
+    d0.act = disk; d0.rMBs = o.diskRMBs; d0.wMBs = o.diskWMBs; d0.temp = o.diskTemp;
+    copy(d0.name, sizeof d0.name, "990 PRO 2TB");
+    float act1 = clampf(disk * 0.25f + 3 * sinf(t * 0.7f), 0, 100);
+    d1.act = act1; d1.rMBs = act1 * 9; d1.wMBs = act1 * 2.5f; d1.temp = 34 + act1 * 0.12f;
+    copy(d1.name, sizeof d1.name, "980 1TB");
+    for (DiskRow *d : { &d0, &d1 }) {
+        d->have = 0;
+        for (int f : { DF_ACT, DF_R, DF_W, DF_TEMP, DF_NAME }) d->set((DiskField)f);
+    }
 
     o.gpuLoad = clampf(cpu * 0.9f + 4 * sinf(t * 1.7f), 0, 100);
     o.gpuTemp = 38 + o.gpuLoad * 0.35f;

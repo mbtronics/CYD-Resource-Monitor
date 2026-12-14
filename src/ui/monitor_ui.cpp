@@ -13,11 +13,9 @@
 
 // ---- state ------------------------------------------------------------------------
 enum {
-    RG_NODE, RG_STATUS, RG_CLOCK,
     RG_CPU_NAME, RG_CPU_RING, RG_CPU_TEMP, RG_CPU_ROWS, RG_CPU_CORES,
-    RG_RAM, RG_NET_RATES, RG_NET_GRAPH,
-    RG_DISK_NAME, RG_DISK_RING, RG_DISK_IO,
-    RG_FOOT_L, RG_FOOT_R,
+    RG_RAM, RG_GPU, RG_NET_RATES, RG_NET_GRAPH,
+    RG_DISK_NAME, RG_DISK_ROW0, RG_DISK_ROW1,
     RG_COUNT
 };
 
@@ -114,47 +112,6 @@ static void arrow(float cx, int top, bool down, uint16_t c) {
     }
 }
 
-// status dot with a soft glow, like the box-shadow in the HTML
-static void dot(float x, float y, uint16_t c) {
-    for (int py = (int)y - 5; py <= (int)y + 5; py++)
-        for (int px = (int)x - 5; px <= (int)x + 5; px++) {
-            float d = sqrtf((px + 0.5f - x) * (px + 0.5f - x) + (py + 0.5f - y) * (py + 0.5f - y));
-            if (d < 5.0f) cv.blendPixel(px, py, c, (uint8_t)((1.0f - d / 5.0f) * 70));
-        }
-    cv.fillCircle(x, y, 2.4f, c);
-}
-
-// ---- header ---------------------------------------------------------------------------
-static void drawNode(const MonitorView &v) {
-    char t[32];
-    snprintf(t, sizeof t, "/ %s", v.host[0] ? v.host : "NODE 01");
-    if (!changed(RG_NODE, t) || !beginRegion(L_NODE)) return;
-    fitText(t, font_sm, L_NODE.w);
-    cv.text(font_sm, L_NODE.x, 24, t, C(COL_DIM), ALIGN_LEFT, 0);
-    flush();
-}
-
-static void drawStatus(const MonitorView &v) {
-    const char *label = v.link == Link::Live ? "ONLINE" : v.link == Link::Demo ? "DEMO" : "OFFLINE";
-    uint32_t col = v.link == Link::Live ? s_theme->lime : v.link == Link::Demo ? COL_WARN : COL_RED;
-    bool lit = v.link != Link::Offline || v.blink;     // offline dot blinks
-    char key[32];
-    snprintf(key, sizeof key, "%s|%d", label, lit);
-    if (!changed(RG_STATUS, key) || !beginRegion(L_STATUS)) return;
-    if (lit) dot(L_STATUS.x + 4.0f, 21.0f, C(col));
-    cv.text(font_sm, 250, 24, label, C(col), ALIGN_RIGHT, 1);
-    flush();
-}
-
-static void drawClock(const MonitorView &v) {
-    char t[12];
-    if (v.clockOk) snprintf(t, sizeof t, "%02d:%02d:%02d", v.clockSec / 3600, v.clockSec / 60 % 60, v.clockSec % 60);
-    else strcpy(t, "--:--:--");
-    if (!changed(RG_CLOCK, t) || !beginRegion(L_CLOCK)) return;
-    cv.text(font_md, 304, 25, t, C(v.clockOk ? 0xB9D6DC : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
-    flush();
-}
-
 // ---- CPU ------------------------------------------------------------------------------
 static bool hot(const Val &t) { return t.ok && t.v >= 85; }
 
@@ -163,7 +120,7 @@ static void drawCpuName(const MonitorView &v) {
     char t[28];
     snprintf(t, sizeof t, "%s", v.cpuName[0] ? v.cpuName : "PROCESSOR");
     fitText(t, font_sm, L_CPU_NAME.w);
-    cv.text(font_sm, L_CPU_NAME.x, 52, t, C(COL_DIM));
+    cv.text(font_sm, L_CPU_NAME.x, 22, t, C(COL_DIM));
     flush();
 }
 
@@ -192,7 +149,7 @@ static void drawCpuTemp(const MonitorView &v) {
     snprintf(key, sizeof key, "%s|%d", t, hot(v.cpuTemp));
     if (!changed(RG_CPU_TEMP, key) || !beginRegion(L_CPU_TEMP)) return;
     uint16_t col = !v.cpuTemp.ok ? C(COL_OFF_VALUE) : hot(v.cpuTemp) ? C(COL_RED) : C(s_theme->lime);
-    cv.text(font_temp, P_CPU_COL_X, 79, t, col, ALIGN_LEFT, 0, true);
+    cv.text(font_temp, P_CPU_COL_X, 49, t, col, ALIGN_LEFT, 0, true);
     flush();
 }
 
@@ -204,20 +161,15 @@ static void valueUnit(int x, int base, const char *val, const char *unit, bool o
 }
 
 static void drawCpuRows(const MonitorView &v) {
-    char clk[10], pwr[10], vlt[10], fan[10];
+    char clk[10], fan[10];
     fmtVal(clk, sizeof clk, v.cpuGHz, "%.2f");
-    if (v.cpuPower.ok && v.cpuPower.v >= 100) fmtVal(pwr, sizeof pwr, v.cpuPower, "%.0f");
-    else fmtVal(pwr, sizeof pwr, v.cpuPower, "%.1f");
-    fmtVal(vlt, sizeof vlt, v.cpuVolt, "%.3f");
     fmtVal(fan, sizeof fan, v.cpuFan, "%.0f");
-    char key[48];
-    snprintf(key, sizeof key, "%s|%s|%s|%s", clk, pwr, vlt, fan);
+    char key[32];
+    snprintf(key, sizeof key, "%s|%s", clk, fan);
     if (!changed(RG_CPU_ROWS, key) || !beginRegion(L_CPU_ROWS)) return;
     const int b = P_CPU_ROW_Y0, dy = P_CPU_ROW_DY, r = P_CPU_COL_R;
-    valueUnit(r, b,          clk, "GHz", v.cpuGHz.ok);
-    valueUnit(r, b + dy,     pwr, "W",   v.cpuPower.ok);
-    valueUnit(r, b + 2 * dy, vlt, "V",   v.cpuVolt.ok);
-    valueUnit(r, b + 3 * dy, fan, "RPM", v.cpuFan.ok);
+    valueUnit(r, b,      clk, "GHz", v.cpuGHz.ok);
+    valueUnit(r, b + dy, fan, "RPM", v.cpuFan.ok);
     flush();
 }
 
@@ -226,10 +178,10 @@ static void drawCpuCores(const MonitorView &v) {
     char key[80];
     int len = snprintf(key, sizeof key, "%d|", n);
     for (int i = 0; i < n && len < (int)sizeof key - 3; i++)
-        len += snprintf(key + len, sizeof key - len, "%x", (int)lroundf(v.core[i] * 12 / 100));   // 0..12
+        len += snprintf(key + len, sizeof key - len, "%x", (int)lroundf(v.core[i] * 15 / 100));   // 0..15, one hex digit
     if (!changed(RG_CPU_CORES, key) || !beginRegion(L_CPU_CORES)) return;
 
-    const int x0 = 17, span = 122, top = 130, hgt = 13;
+    const int x0 = 17, span = 122, top = 104, hgt = 27;
     const int bars = n ? n : 16;                       // no data: empty tracks, so the strip keeps its shape
     for (int i = 0; i < bars; i++) {
         int xa = x0 + i * span / bars, xb = x0 + (i + 1) * span / bars - (bars > 8 ? 2 : 3);
@@ -261,12 +213,47 @@ static void drawRam(const MonitorView &v) {
     snprintf(key, sizeof key, "%s|%s|%d", used, pct, lit);
     if (!changed(RG_RAM, key) || !beginRegion(L_RAM_LIVE)) return;
 
-    cv.text(font_md, 303, 52, pct, C(v.ramPct.ok ? s_theme->lime : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
-    cv.text(font_md, 303, 66, used, C(v.ramUsed.ok ? COL_WHITE : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
+    // one line: "MEMORY" (baked) ... used/total  pct, then the segment bar
+    int pw = cv.text(font_md, 303, 21, pct, C(v.ramPct.ok ? s_theme->lime : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
+    cv.text(font_md, 303 - pw - 6, 21, used, C(v.ramUsed.ok ? COL_WHITE : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
     for (int i = 0; i < segs; i++) {
         uint16_t col = i < lit ? C(s_theme->lime) : C(COL_SEG_OFF);
-        cv.fillRect(159 + i * 4, 74, 2, 8, col);
-        if (i < lit) cv.fillRect(159 + i * 4, 74, 2, 1, shade565(col, 0.3f));
+        cv.fillRect(159 + i * 4, 29, 2, 10, col);
+        if (i < lit) cv.fillRect(159 + i * 4, 29, 2, 1, shade565(col, 0.3f));
+    }
+    flush();
+}
+
+// ---- GPU ------------------------------------------------------------------------------
+// "GPU" (baked) / name ............ load %
+// "VRAM" (baked) used/total GB ........ temp
+// segmented load bar
+static void drawGpu(const MonitorView &v) {
+    char name[28], load[8], vram[24], temp[12];
+    snprintf(name, sizeof name, "/ %s", v.gpuName[0] ? v.gpuName : "NO GPU DATA");
+    int pct = v.gpuLoad.ok ? (int)lroundf(v.gpuLoad.v) : -1;
+    if (pct >= 0) snprintf(load, sizeof load, "%d%%", pct); else strcpy(load, "--");
+    if (v.vramUsed.ok) snprintf(vram, sizeof vram, "%.1f/%.0f GB", v.vramUsed.v, v.vramTotal.v);
+    else strcpy(vram, "--/-- GB");
+    if (v.gpuTemp.ok) snprintf(temp, sizeof temp, "%d°C", (int)lroundf(v.gpuTemp.v)); else strcpy(temp, "--");
+    bool hotGpu = v.gpuTemp.ok && v.gpuTemp.v >= 85;
+    const int segs = P_RAM_SEGS;
+    int lit = pct > 0 ? (int)lroundf(pct * segs / 100.0f) : 0;
+    if (pct > 0 && lit == 0) lit = 1;
+    char key[80];
+    snprintf(key, sizeof key, "%s|%s|%s|%s|%d|%d", name, load, vram, temp, lit, hotGpu);
+    if (!changed(RG_GPU, key) || !beginRegion(L_GPU_LIVE)) return;
+
+    int lw = cv.text(font_md, 303, 64, load, C(pct >= 0 ? s_theme->accent : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
+    fitText(name, font_sm, 303 - lw - 6 - P_GPU_SUB_X);
+    cv.text(font_sm, P_GPU_SUB_X, 64, name, C(COL_DIM), ALIGN_LEFT, 0);
+    cv.text(font_md, P_GPU_SUB_X, 77, vram, C(v.vramUsed.ok ? COL_WHITE : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
+    uint16_t tc = !v.gpuTemp.ok ? C(COL_OFF_VALUE) : hotGpu ? C(COL_RED) : C(s_theme->lime);
+    cv.text(font_md, 303, 77, temp, tc, ALIGN_RIGHT, 0, true);
+    for (int i = 0; i < segs; i++) {
+        uint16_t col = i < lit ? C(pct >= 90 ? COL_WARN : s_theme->accent) : C(COL_SEG_OFF);
+        cv.fillRect(159 + i * 4, 81, 2, 6, col);
+        if (i < lit) cv.fillRect(159 + i * 4, 81, 2, 1, shade565(col, 0.35f));
     }
     flush();
 }
@@ -289,13 +276,14 @@ static void drawNetRates(const MonitorView &v) {
     char key[48];
     snprintf(key, sizeof key, "%s%s|%s%s", rx, ru, tx, tu);
     if (!changed(RG_NET_RATES, key) || !beginRegion(L_NET_RATES)) return;
-    const int base = 122;
-    arrow(163.5f, 115, true, C(s_theme->accent));
-    int w = cv.text(font_md, 170, base, rx, C(v.rxMbps.ok ? s_theme->accent : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
-    cv.text(font_sm, 170 + w + 3, base, ru, C(COL_DIM));
-    arrow(239.5f, 115, false, C(s_theme->lime));
-    w = cv.text(font_md, 246, base, tx, C(v.txMbps.ok ? s_theme->lime : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
-    cv.text(font_sm, 246 + w + 3, base, tu, C(COL_DIM));
+    // on the title line, right after the baked "NET"
+    const int base = 109, x0 = P_NET_SUB_X, x1 = x0 + 64;
+    arrow(x0 + 3.5f, base - 7, true, C(s_theme->accent));
+    int w = cv.text(font_md, x0 + 10, base, rx, C(v.rxMbps.ok ? s_theme->accent : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
+    cv.text(font_sm, x0 + 10 + w + 3, base, ru, C(COL_DIM));
+    arrow(x1 + 3.5f, base - 7, false, C(s_theme->lime));
+    w = cv.text(font_md, x1 + 10, base, tx, C(v.txMbps.ok ? s_theme->lime : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
+    cv.text(font_sm, x1 + 10 + w + 3, base, tu, C(COL_DIM));
     flush();
 }
 
@@ -353,78 +341,59 @@ static void drawNetGraph(const MonitorView &v) {
 // ---- NVMe -----------------------------------------------------------------------------
 static void drawDiskName(const MonitorView &v) {
     char t[40];
-    snprintf(t, sizeof t, "/ %s", v.diskName[0] ? v.diskName : "STORAGE TELEMETRY");
+    if (v.diskN > 1) snprintf(t, sizeof t, "/ %d DRIVES", v.diskN);
+    else snprintf(t, sizeof t, "/ %s", v.diskName[0] ? v.diskName : "STORAGE TELEMETRY");
     if (!changed(RG_DISK_NAME, t) || !beginRegion(L_DISK_NAME)) return;
     fitText(t, font_sm, L_DISK_NAME.w);
-    cv.text(font_sm, L_DISK_NAME.x, 167, t, C(COL_DIM), ALIGN_LEFT, 0);
+    cv.text(font_sm, L_DISK_NAME.x, 155, t, C(COL_DIM), ALIGN_LEFT, 0);
     flush();
 }
 
-static void drawDiskRing(const MonitorView &v) {
-    int pct = v.diskAct.ok ? (int)lroundf(v.diskAct.v) : -1;
-    char key[16];
-    snprintf(key, sizeof key, "%d", pct);
-    if (!changed(RG_DISK_RING, key) || !beginRegion(L_DISK_RING)) return;
-    const float cx = P_DISK_RING_CX, cy = P_DISK_RING_CY;
-    ring(cx, cy, P_DISK_RING_R, P_DISK_RING_R - P_DISK_RING_W, pct < 0 ? 0 : pct / 100.0f,
-         C(s_theme->lime), C(COL_SEG_OFF), 20, 5.0f);
-    char num[8];
-    // "100%" is wider than the ring's hole: at 100 the % sign is dropped
-    if (pct >= 100) strcpy(num, "100");
-    else if (pct >= 0) snprintf(num, sizeof num, "%d%%", pct);
-    else strcpy(num, "--");
-    cv.text(font_val, (int)cx, (int)cy + 8, num, C(pct < 0 ? COL_OFF_VALUE : COL_WHITE), ALIGN_CENTER, 0, true);
+// MB/s as a bare number for the "READ MB/s" / "WRITE MB/s" columns: "0", "420", "7012"
+static void mbText(const Val &v, char *out, size_t n) {
+    if (!v.ok) snprintf(out, n, "--");
+    else if (v.v < 10 && v.v > 0) snprintf(out, n, "%.1f", v.v);
+    else snprintf(out, n, "%.0f", v.v);
+}
+
+// One drive: name, segmented load bar + %, read, write, temperature.
+static void drawDiskRow(const MonitorView &v, int i) {
+    const Rect &R = i == 0 ? L_DISK_ROW0 : L_DISK_ROW1;
+    const int rg = RG_DISK_ROW0 + i;
+    const bool shown = i < v.diskN;
+    const DiskView &d = v.disks[i];
+    char name[24], pct[8], rd[10], wr[10], tp[10];
+    snprintf(name, sizeof name, "%s", d.name[0] ? d.name : "");
+    if (!name[0]) snprintf(name, sizeof name, "DRIVE %d", i + 1);
+    int load = d.act.ok ? (int)lroundf(d.act.v) : -1;
+    if (load >= 0) snprintf(pct, sizeof pct, "%d%%", load); else strcpy(pct, "--");
+    mbText(d.r, rd, sizeof rd);
+    mbText(d.w, wr, sizeof wr);
+    if (d.temp.ok) snprintf(tp, sizeof tp, "%d\xc2\xb0", (int)lroundf(d.temp.v)); else strcpy(tp, "--");
+    bool hotDisk = d.temp.ok && d.temp.v >= 70;
+    const int segs = P_DISK_BAR_SEGS;
+    int lit = load > 0 ? (int)lroundf(load * segs / 100.0f) : 0;
+    if (load > 0 && lit == 0) lit = 1;                       // any activity shows at least one block
+    char key[80];
+    if (shown) snprintf(key, sizeof key, "%s|%s|%d|%s|%s|%s|%d", name, pct, lit, rd, wr, tp, hotDisk);
+    else strcpy(key, "-");
+    if (!changed(rg, key) || !beginRegion(R)) return;
+    if (shown) {
+        const int base = R.y + P_DISK_ROW_BASE;
+        fitText(name, font_md, P_DISK_NAME_W);
+        cv.text(font_md, P_DISK_NAME_X, base, name, C(d.name[0] ? COL_VALUE : COL_DIM), ALIGN_LEFT, 0);
+        for (int s = 0; s < segs; s++) {
+            uint16_t col = s < lit ? C(load >= 90 ? COL_WARN : s_theme->lime) : C(COL_SEG_OFF);
+            cv.fillRect(P_DISK_BAR_X + s * 5, base - 9, 3, 10, col);
+            if (s < lit) cv.fillRect(P_DISK_BAR_X + s * 5, base - 9, 3, 1, shade565(col, 0.3f));
+        }
+        cv.text(font_md, P_DISK_PCT_R, base, pct, C(load >= 0 ? COL_VALUE : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
+        cv.text(font_val, P_DISK_READ_R, base, rd, C(d.r.ok ? COL_VALUE : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
+        cv.text(font_val, P_DISK_WRITE_R, base, wr, C(d.w.ok ? COL_VALUE : COL_OFF_VALUE), ALIGN_RIGHT, 0, true);
+        uint16_t tc = !d.temp.ok ? C(COL_OFF_VALUE) : hotDisk ? C(COL_RED) : C(s_theme->lime);
+        cv.text(font_val, P_DISK_TEMP_R, base, tp, tc, ALIGN_RIGHT, 0, true);
+    }
     flush();
-}
-
-// MB/s -> "1.8" + "GB/s" or "420" + "MB/s"
-static void ioText(const Val &v, char *num, size_t n, const char **unit) {
-    *unit = "MB/s";
-    if (!v.ok) { snprintf(num, n, "--"); return; }
-    if (v.v >= 1000) { snprintf(num, n, "%.1f", v.v / 1024); *unit = "GB/s"; }
-    else snprintf(num, n, "%.0f", v.v);
-}
-
-static void drawDiskIo(const MonitorView &v) {
-    char rd[10], wr[10], tp[10];
-    const char *ru, *wu;
-    ioText(v.diskR, rd, sizeof rd, &ru);
-    ioText(v.diskW, wr, sizeof wr, &wu);
-    if (v.diskTemp.ok) snprintf(tp, sizeof tp, "%d", (int)lroundf(v.diskTemp.v)); else strcpy(tp, "--");
-    bool hotDisk = v.diskTemp.ok && v.diskTemp.v >= 70;
-    char key[48];
-    snprintf(key, sizeof key, "%s%s|%s%s|%s|%d", rd, ru, wr, wu, tp, hotDisk);
-    if (!changed(RG_DISK_IO, key) || !beginRegion(L_DISK_IO)) return;
-    const int base = 206;
-    int w = cv.text(font_val, 84, base, rd, C(v.diskR.ok ? COL_VALUE : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
-    cv.text(font_sm, 84 + w + 3, base, ru, C(COL_DIM));
-    w = cv.text(font_val, 164, base, wr, C(v.diskW.ok ? COL_VALUE : COL_OFF_VALUE), ALIGN_LEFT, 0, true);
-    cv.text(font_sm, 164 + w + 3, base, wu, C(COL_DIM));
-    uint16_t tc = !v.diskTemp.ok ? C(COL_OFF_VALUE) : hotDisk ? C(COL_RED) : C(s_theme->lime);
-    w = cv.text(font_val, 244, base, tp, tc, ALIGN_LEFT, 0, true);
-    if (v.diskTemp.ok) cv.text(font_sm, 244 + w + 3, base, "°C", C(COL_DIM));
-    flush();
-}
-
-// ---- footer ---------------------------------------------------------------------------
-static void drawFooter(const MonitorView &v, const char *demoLabel) {
-    char l[40], r[40];
-    uint32_t lc = COL_FOOT, rc = COL_FOOT;
-    switch (v.link) {
-        case Link::Live:    snprintf(l, sizeof l, "LIVE FEED"); snprintf(r, sizeof r, "USB / LINK OK"); break;
-        case Link::Demo:    snprintf(l, sizeof l, "DEMO / %s", demoLabel ? demoLabel : "");
-                            snprintf(r, sizeof r, "SIMULATED DATA"); lc = COL_WARN; break;
-        default:            snprintf(l, sizeof l, "NO SIGNAL"); snprintf(r, sizeof r, "WAITING FOR AGENT");
-                            lc = rc = COL_RED; break;
-    }
-    if (changed(RG_FOOT_L, l) && beginRegion(L_FOOT_L)) {
-        cv.text(font_sm, L_FOOT_L.x, 233, l, C(lc), ALIGN_LEFT, 0);
-        flush();
-    }
-    if (changed(RG_FOOT_R, r) && beginRegion(L_FOOT_R)) {
-        cv.text(font_sm, L_FOOT_R.x + L_FOOT_R.w - 2, 233, r, C(rc), ALIGN_RIGHT, 0);
-        flush();
-    }
 }
 
 static void invalidateAll() {
@@ -459,7 +428,7 @@ static void drawBanner(bool show) {
     cv.text(font_ui, mid, r.y + 21, "OFFLINE", red, ALIGN_CENTER, 3);
     cv.text(font_md, mid, r.y + 36, "WAITING FOR AGENT", C(COL_WHITE), ALIGN_CENTER, 0);
     cv.text(font_sm, mid, r.y + 49, "python monitor_agent.py", C(s_theme->accentBright), ALIGN_CENTER, 0);
-    cv.text(font_sm, mid, r.y + 59, "or SETUP > DEMO for a demo", C(COL_DIM), ALIGN_CENTER, 0);
+    cv.text(font_sm, mid, r.y + 59, "hold the screen for SETUP", C(COL_DIM), ALIGN_CENTER, 0);
     flush();
     s_bannerDirty = false;     // flush() of the banner itself is not "a region under it"
 }
@@ -498,21 +467,19 @@ void render(const MonitorView &v, const char *demoLabel) {
     bool offline = v.link == Link::Offline;
     if (!offline && s_bannerOn) drawBanner(false);      // link is back: restore art, repaint all
 
-    drawNode(v);
-    drawStatus(v);
-    drawClock(v);
     drawCpuName(v);
     drawCpuRing(v);
     drawCpuTemp(v);
     drawCpuRows(v);
     drawCpuCores(v);
     drawRam(v);
+    drawGpu(v);
     drawNetRates(v);
     drawNetGraph(v);
     drawDiskName(v);
-    drawDiskRing(v);
-    drawDiskIo(v);
-    drawFooter(v, demoLabel);
+    drawDiskRow(v, 0);
+    drawDiskRow(v, 1);
+    (void)demoLabel;                                    // no footer: demo mode shows in the settings page only
     if (offline) drawBanner(true);
 }
 
@@ -522,9 +489,10 @@ PushFn pushFn() { return s_push; }
 
 Zone hit(int x, int y) {
     auto in = [&](const Rect &r) { return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h; };
-    if (y < 36 || in(L_SETUP) || y >= 222) return Z_SETUP;   // header and footer strips open settings
+    // no footer / SETUP button: settings open with a long press anywhere (main.cpp)
     if (in(L_CPU)) return Z_CPU;
     if (in(L_RAM)) return Z_RAM;
+    if (in(L_GPU)) return Z_GPU;
     if (in(L_NET)) return Z_NET;
     if (in(L_DISK)) return Z_DISK;
     return Z_NONE;

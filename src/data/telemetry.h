@@ -15,6 +15,17 @@ enum Field : uint8_t {
 };
 
 constexpr int kMaxCores = 16;
+constexpr int kMaxDisks = 2;    // NVMe rows on the dashboard
+
+// One drive of the agent's "disks" list. Same "present" idea as Telemetry::have, per drive.
+enum DiskField : uint8_t { DF_ACT, DF_R, DF_W, DF_TEMP, DF_NAME };
+struct DiskRow {
+    uint8_t have = 0;
+    float   act = 0, rMBs = 0, wMBs = 0, temp = 0;
+    char    name[20] = "";
+    bool has(DiskField f) const { return (have >> f) & 1u; }
+    void set(DiskField f) { have |= 1u << f; }
+};
 
 struct Telemetry {
     uint32_t have = 0;          // bit per Field present in the LAST message
@@ -32,6 +43,9 @@ struct Telemetry {
     // nvme / disk
     float   diskAct = 0, diskRMBs = 0, diskWMBs = 0, diskTemp = 0;
     char    diskName[24] = "";
+    // per drive (agent "disks"); an agent without that list gives one row built from "disk"
+    uint8_t diskN = 0;
+    DiskRow disks[kMaxDisks];
     // gpu (first entry of the agent's list)
     float   gpuLoad = 0, gpuTemp = 0, vramUsedGB = 0, vramTotalGB = 0;
     char    gpuName[24] = "";

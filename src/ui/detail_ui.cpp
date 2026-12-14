@@ -35,6 +35,7 @@ int metricForZone(monitor_ui::Zone z) {
         case monitor_ui::Z_RAM:  return M_RAM;
         case monitor_ui::Z_NET:  return M_NET;
         case monitor_ui::Z_DISK: return M_DISK;
+        case monitor_ui::Z_GPU:  return M_GPU;
         default:                 return M_CPU;
     }
 }

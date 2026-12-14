@@ -29,7 +29,7 @@ Canvas &canvas();                    // shared scratch canvas (settings / detail
 PushFn  pushFn();
 
 // Touch zones (screen coordinates)
-enum Zone : uint8_t { Z_NONE, Z_SETUP, Z_CPU, Z_RAM, Z_NET, Z_DISK };
+enum Zone : uint8_t { Z_NONE, Z_SETUP, Z_CPU, Z_RAM, Z_NET, Z_DISK, Z_GPU };
 Zone hit(int x, int y);
 
 }  // namespace monitor_ui
